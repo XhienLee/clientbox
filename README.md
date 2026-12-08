@@ -91,16 +91,9 @@ php tests/run.php
 
 49 checks: encryption (every size around the 1 MiB piece edge, tampering, truncation, dropped last piece, copy to another name, nothing readable on disk), names, links (hashing, expiry, new links), the client page (headers, uploads, limits, downloads, isolation between clients), email notices, and the owner's side (login, CSRF, share, delete, new links, settings).
 
-## Need help setting it up?
-
-Made by Ninth Life Labs. Need a custom website, a web app, or a basic security check of your site? Get in touch:
-
-[![Facebook](https://img.shields.io/badge/Facebook-Ninth%20Life%20Labs-1877F2?style=for-the-badge&logo=facebook&logoColor=white)](https://www.facebook.com/profile.php?id=61596408329725)
-[![Email](https://img.shields.io/badge/Email-team.ninthlifelabs%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:team.ninthlifelabs@gmail.com)
-
 ## More tools
 
-**Everyday tools from Ninth Life Labs** (small PHP programs you run on your own hosting)
+**Everyday tools** (small PHP programs you run on your own hosting)
 
 | Tool | What it does |
 |---|---|

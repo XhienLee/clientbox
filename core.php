@@ -119,7 +119,7 @@ function cb_page(string $title, callable $body, array $opt = []): void {
     if (!empty($opt['nav'])) echo '<nav class="nav">' . $opt['nav'] . '</nav>';
     echo '</header><main class="page">';
     $body();
-    echo '</main><footer class="footer"><div class="footer-in"><span>' . h($opt['footer'] ?? 'Clientbox is free and open source.') . '</span><span>Made by Ninth Life Labs</span></div></footer></body></html>';
+    echo '</main><footer class="footer"><div class="footer-in"><span>' . h($opt['footer'] ?? 'Clientbox is free and open source.') . '</span></div></footer></body></html>';
 }
 
 function cb_login_form(string $error = ''): void {
