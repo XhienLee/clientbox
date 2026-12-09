@@ -92,6 +92,8 @@ Open <http://127.0.0.1:8800/admin.php>. For real hosting use Apache or nginx wit
 | Setting (environment variable) | Default | Meaning |
 |---|---|---|
 | `CLIENTBOX_DATA_DIR` | `clientbox_data` next to the repo folder | Database, secret and encrypted files |
+| `KIT_TRUSTED_PROXY` | none | Proxies whose visitor-address header to believe, if the site sits behind Cloudflare or a proxy (see Behind a proxy or CDN) |
+| `KIT_FORWARDED_HEADER` | `X-Forwarded-For` | Header that holds the visitor address |
 | `CLIENTBOX_MAX_FILE_MB` | 50 | Largest single file |
 | `CLIENTBOX_QUOTA_MB` | 500 | Space per client |
 | `CLIENTBOX_MAIL_FROM` | server default | From address for notifications |
