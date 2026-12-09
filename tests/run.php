@@ -61,6 +61,7 @@ function req(string $path, ?array $post = null, array $files = [], string $jar =
     global $port, $work;
     $c = curl_init("http://127.0.0.1:$port/$path");
     curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEFILE => "$work/$jar", CURLOPT_COOKIEJAR => "$work/$jar", CURLOPT_PROXY => '']);
+    if ($post === null && str_starts_with($path, 'portal.php?t=') && !str_contains($path, '&get=')) curl_setopt($c, CURLOPT_FOLLOWLOCATION, true);
     if ($post !== null) {
         foreach ($files as $i => [$file, $name]) $post["files[$i]"] = new CURLFile($file, 'application/octet-stream', $name);
         curl_setopt($c, CURLOPT_POSTFIELDS, $files ? $post : http_build_query($post));
@@ -121,6 +122,23 @@ try {
     check('admin: the owner can share a file with a client', str_contains($share['body'], '1 file(s) shared'));
     $cf = (int) cb_db()->query("SELECT id FROM files WHERE client = $cidA AND dir = 'out'")->fetchColumn();
     check('portal: the client sees and downloads what was shared', str_contains(req("portal.php?t=$tokA", null, [], 'clientA')['body'], 'contract.docx') && req("portal.php?t=$tokA&get=$cf", null, [], 'clientA')['body'] === 'THE CONTRACT');
+    $hand = req("portal.php?t=$tokA", null, [], 'fresh');
+    $noFollow = (function () use ($port, $work, $tokA) { $c = curl_init("http://127.0.0.1:$port/portal.php?t=$tokA"); curl_setopt_array($c, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEJAR => "$work/hand", CURLOPT_COOKIEFILE => "$work/hand", CURLOPT_PROXY => '']); $raw = curl_exec($c); $o = [curl_getinfo($c, CURLINFO_RESPONSE_CODE), (string) $raw]; curl_close($c); return $o; })();
+    check('handoff: opening the link redirects to an address without the secret', $noFollow[0] === 303 && preg_match('/Location: portal\.php\?s=1/i', $noFollow[1]) === 1 && !str_contains($noFollow[1], $tokA . "\r\n\r\n"));
+    $afterHand = req('portal.php?s=1', null, [], 'hand');
+    check('handoff: the page then works from the cookie, and its links hold no secret', $afterHand['status'] === 200 && str_contains($afterHand['body'], 'contract.docx') && !str_contains($afterHand['body'], $tokA) && str_contains($afterHand['body'], 'href="portal.php?get='));
+    check('handoff: downloads work from the cookie', req("portal.php?get=$cf", null, [], 'hand')['body'] === 'THE CONTRACT');
+    $nocookie = req('portal.php?s=1', null, [], 'brandnew');
+    check('handoff: without the cookie or the link there is nothing, with a hint about cookies', $nocookie['status'] === 404 && str_contains($nocookie['body'], 'cookies') && !str_contains($nocookie['body'], 'contract.docx'));
+    check('handoff: the old ?t= link still downloads directly', req("portal.php?t=$tokA&get=$cf", null, [], 'brandnew')['body'] === 'THE CONTRACT');
+    $stat = cb_download_stats($cidA)[$cf] ?? [0, 0];
+    check('log: downloads of shared files are counted with a time', $stat[0] === 3 && abs($stat[1] - time()) < 30 && !isset(cb_download_stats($cidA)[$fid]));
+    check('log: the owner sees the count next to the file', str_contains(req("admin.php?c=$cidA", null, [], 'owner')['body'], '3&times;'));
+    for ($i = 0; $i < 40; $i++) $last = req("portal.php?get=$cf", null, [], 'hand');
+    check('limit: a client opening many files is not locked out by their own good visits', $last['status'] === 200 && req('portal.php?s=1', null, [], 'hand')['status'] === 200);
+    for ($i = 0; $i < 32; $i++) req('portal.php?t=' . bin2hex(random_bytes(16)), null, [], 'guesser');
+    check('limit: wrong guesses are cut off, even for the right link afterwards', req("portal.php?t=$tokA", null, [], 'guesser')['status'] === 404);
+    cb_db()->exec("DELETE FROM hits WHERE bucket = 'badlink'");
     $stored = cb_db()->query("SELECT stored FROM files WHERE id = $cf")->fetchColumn();
     $bytes = file_get_contents(cb_path($stored)); $bytes[CB_HEADER + 2] = chr(ord($bytes[CB_HEADER + 2]) ^ 1); file_put_contents(cb_path($stored), $bytes);
     $bad = req("portal.php?t=$tokA&get=$cf", null, [], 'clientA');
@@ -129,6 +147,15 @@ try {
     req('admin.php', ['csrf' => $t, 'do' => 'new_link', 'c' => (string) $cidA, 'days' => ''], [], 'owner');
     preg_match('#portal\.php\?t=([0-9a-f]{32})#', req("admin.php?c=$cidA", null, [], 'owner')['body'], $nm); $newTok = $nm[1] ?? '';
     check('admin: a new link switches the old one off', $newTok !== '' && req("portal.php?t=$tokA", null, [], 'clientA')['status'] === 404 && req("portal.php?t=$newTok", null, [], 'clientA')['status'] === 200);
+    check('handoff: a new link also switches off cookies from the old one', req('portal.php?s=1', null, [], 'hand')['status'] === 404);
+    cb_db()->exec("UPDATE clients SET expires = " . (time() - 40 * 86400) . " WHERE id = $cidB");
+    cb_purge(true);
+    $fileB = cb_ingest($cidB, 'in', $mk('old.txt', 'old data')[0], 'old.txt', 8, false);
+    cb_purge(true);
+    check('purge: with it off, files of ended links stay', (int) cb_db()->query("SELECT COUNT(*) FROM files WHERE client = $cidB")->fetchColumn() === 1);
+    cb_set('purge_days', '30'); cb_purge(true);
+    check('purge: with it on, files of links ended long ago go, the client stays', (int) cb_db()->query("SELECT COUNT(*) FROM files WHERE client = $cidB")->fetchColumn() === 0 && cb_get_client($cidB) !== null);
+    cb_set('purge_days', '0');
     $count = count(glob("$work/data/files/*/*") ?: []);
     req('admin.php', ['csrf' => $t, 'do' => 'delete_file', 'c' => (string) $cidA, 'file' => (string) $cf], [], 'owner');
     check('admin: deleting a file removes it from disk', count(glob("$work/data/files/*/*") ?: []) === $count - 1 && cb_file($cf, $cidA) === null);

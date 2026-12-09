@@ -10,6 +10,8 @@ function cb_schema(PDO $db): void {
     $db->exec('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, expires INTEGER NOT NULL DEFAULT 0, last_seen INTEGER NOT NULL DEFAULT 0)');
     $db->exec('CREATE TABLE IF NOT EXISTS files (id INTEGER PRIMARY KEY, client INTEGER NOT NULL, dir TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, stored TEXT NOT NULL UNIQUE, at INTEGER NOT NULL)');
     $db->exec('CREATE INDEX IF NOT EXISTS files_client ON files (client, dir)');
+    $db->exec('CREATE TABLE IF NOT EXISTS downloads (id INTEGER PRIMARY KEY, client INTEGER NOT NULL, file INTEGER NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL)');
+    $db->exec('CREATE INDEX IF NOT EXISTS dl_file ON downloads (file)');
 }
 
 function cb_max_file(): int { return max(1, (int) cb_env('CLIENTBOX_MAX_FILE_MB', '50')) * 1048576; }
@@ -172,13 +174,44 @@ function cb_file(int $id, int $client): ?array {
     return $q->fetch(PDO::FETCH_ASSOC) ?: null;
 }
 
+/** Record that the client opened a file you shared. Only the client's own downloads of files you shared count. */
+function cb_log_download(array $f): void {
+    if ($f['dir'] !== 'out') return;
+    cb_db()->prepare('INSERT INTO downloads (client, file, at, who) VALUES (?, ?, ?, ?)')->execute([$f['client'], $f['id'], time(), cb_client()]);
+}
+/** [count, last time] per file id, for the files shared with a client. */
+function cb_download_stats(int $client): array {
+    $q = cb_db()->prepare('SELECT file, COUNT(*) AS n, MAX(at) AS last FROM downloads WHERE client = ? GROUP BY file');
+    $q->execute([$client]);
+    $out = [];
+    foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) $out[(int) $r['file']] = [(int) $r['n'], (int) $r['last']];
+    return $out;
+}
+
+/** Housekeeping, at most once an hour: download notes older than 180 days go, and, only if you turned it on,
+ *  files go N days after a client's link ended. */
+function cb_purge(bool $force = false): int {
+    if (!$force && time() - (int) cb_setting('purged_at', '0') < 3600) return 0;
+    cb_set('purged_at', (string) time());
+    cb_db()->prepare('DELETE FROM downloads WHERE at < ?')->execute([time() - 180 * 86400]);
+    $days = (int) cb_setting('purge_days', '0');
+    if ($days <= 0) return 0;
+    $q = cb_db()->prepare('SELECT id FROM clients WHERE expires > 0 AND expires < ?');
+    $q->execute([time() - $days * 86400]);
+    $n = 0;
+    foreach ($q->fetchAll(PDO::FETCH_COLUMN) as $cid) foreach (['in', 'out'] as $d) foreach (cb_files((int) $cid, $d) as $f) { cb_delete_file($f); $n++; }
+    return $n;
+}
+
 function cb_delete_file(array $f): void {
+    cb_db()->prepare('DELETE FROM downloads WHERE file = ?')->execute([$f['id']]);
     cb_db()->prepare('DELETE FROM files WHERE id = ?')->execute([$f['id']]);
     @unlink(cb_path($f['stored']));
 }
 
 function cb_delete_client(int $id): void {
     foreach (['in', 'out'] as $d) foreach (cb_files($id, $d) as $f) cb_delete_file($f);
+    cb_db()->prepare('DELETE FROM downloads WHERE client = ?')->execute([$id]);
     cb_db()->prepare('DELETE FROM clients WHERE id = ?')->execute([$id]);
 }
 

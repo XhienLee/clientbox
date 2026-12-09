@@ -36,13 +36,27 @@ Lost the link or shared it by mistake? Press **Make a new link**. The old one st
 ## Is it safe? What can it not do?
 
 - **Each client sees only their own files.** Their link is long and random and can't be guessed.
-- **Files are encrypted on the server's disk.** A stolen disk or backup doesn't reveal the files. Someone who controls the running server could still reach them, so use hosting you trust.
+- **Files are encrypted on the server's disk.** A stolen disk or backup of the `files/` folder alone doesn't reveal them. But the key is kept in the same data folder (`secret`), so a backup or copy of the whole data folder, or anyone who controls the running server, can read everything. Keep `secret` out of backups that go with the files if you want the encryption to protect those backups, and use hosting you trust.
+- **After a client opens their link, the secret is moved out of the address bar** (it stays in a browser cookie for that visit), so it does not sit in history or screenshots. The original `?t=` link keeps working. If a client's browser blocks cookies they will need to allow them.
+- **You can see what was downloaded.** For files you share, your client page shows how many times the client downloaded each one and when last. This is kept 180 days.
+- **Optional clean-up.** In Settings you can have a client's files deleted N days after their link ended (off by default).
 - **Anyone with the link can get in.** Treat it like a password: send it privately and make a new one if it leaks.
 - Clients can't delete anything, so they can't lose your files by mistake.
 - Limits: 50 MB per file and 500 MB per client by default (the host can change them).
 - Files are always sent as downloads and never opened in the browser, so a harmful file can't run on your site.
 - It does not scan files for viruses.
 - Notification emails come from the server's own mail. If they land in spam, set `CLIENTBOX_MAIL_FROM`.
+
+## Behind a proxy or CDN
+
+By default the app trusts nobody about the visitor's address: it uses the connection's own address. If you sit behind Cloudflare, a load balancer or a reverse proxy, every visitor would otherwise look like the proxy and share one rate limit. Tell the app which proxies to believe:
+
+```bash
+KIT_TRUSTED_PROXY=203.0.113.10,198.51.100.0/24      # only proxies you control or use
+KIT_FORWARDED_HEADER=X-Forwarded-For                 # or CF-Connecting-IP, if your CDN sets it
+```
+
+Only list real proxies: anyone else could fake the header. IPv6 visitors are grouped by their /64, since one person controls a whole /64. `kit.php` is a shared copy kept in the [phpkit](https://github.com/XhienLee/phpkit) repository; do not edit it here.
 
 ## Questions
 

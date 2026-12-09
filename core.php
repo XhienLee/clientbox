@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/kit.php';
 
 
 function cb_env(string $k, string $d = ''): string { $v = getenv($k); return $v === false || $v === '' ? $d : $v; }
@@ -33,9 +34,7 @@ function cb_setting(string $k, string $d = ''): string { $q = cb_db()->prepare('
 function cb_set(string $k, string $v): void { cb_db()->prepare('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v')->execute([$k, $v]); }
 
 function cb_client(): string {
-    $ip = $_SERVER['REMOTE_ADDR'] ?? '0';
-    $net = str_contains($ip, ':') ? implode(':', array_slice(explode(':', $ip), 0, 4)) : $ip;
-    return hash_hmac('sha256', $net, cb_secret());
+    return hash_hmac('sha256', kit_net(kit_client_ip()), cb_secret());
 }
 
 function cb_limit(string $bucket, int $max, int $window, ?string $who = null): bool {
@@ -49,18 +48,28 @@ function cb_limit(string $bucket, int $max, int $window, ?string $who = null): b
     return true;
 }
 
+/** Has this visitor used up their allowance? Reads only. Pair with cb_hit() to count an event. */
+function cb_blocked(string $bucket, int $max, int $window, ?string $who = null): bool {
+    $q = cb_db()->prepare('SELECT COUNT(*) FROM hits WHERE bucket = ? AND who = ? AND at > ?');
+    $q->execute([$bucket, $who ?? cb_client(), time() - $window]);
+    return (int) $q->fetchColumn() >= $max;
+}
+function cb_hit(string $bucket, ?string $who = null): void {
+    cb_db()->prepare('INSERT INTO hits (bucket, who, at) VALUES (?, ?, ?)')->execute([$bucket, $who ?? cb_client(), time()]);
+}
+
 function cb_headers(): void {
     header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
     header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
     header('Cross-Origin-Opener-Policy: same-origin');
-    if (!empty($_SERVER['HTTPS'])) header('Strict-Transport-Security: max-age=31536000');
+    if (kit_is_https()) header('Strict-Transport-Security: max-age=31536000');
 }
 
 function cb_session(): void {
     if (session_status() === PHP_SESSION_ACTIVE) return;
-    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => !empty($_SERVER['HTTPS'])]);
+    session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => kit_is_https()]);
     session_name('clientbox');
     session_start();
     $_SESSION['csrf'] ??= bin2hex(random_bytes(16));

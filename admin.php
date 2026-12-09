@@ -39,13 +39,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         cb_set('alert_emails', implode(', ', cb_emails((string) ($_POST['emails'] ?? ''))));
         $b = trim((string) ($_POST['brand'] ?? ''));
         cb_set('brand', $b === '' ? 'Clientbox' : mb_substr($b, 0, 40));
-        $msg = 'Saved.';
+        cb_set('purge_days', (string) max(0, min(3650, (int) ($_POST['purge_days'] ?? 0))));
+        $n = cb_purge(true);
+        $msg = $n > 0 ? "Saved. $n file(s) from ended links were deleted." : 'Saved.';
     }
 }
 
 if (!cb_is_admin()) { cb_login_form(); exit; }
+cb_purge();
 $nav = '<a href="admin.php">All clients</a><form method="post">' . cb_csrf_field() . '<button name="do" value="logout">Log out</button></form>';
-$base = (!empty($_SERVER['HTTPS']) ? 'https' : 'http') . '://' . preg_replace('/[^A-Za-z0-9.:\[\]-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'your-server')) . rtrim(dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+$base = (kit_is_https() ? 'https' : 'http') . '://' . preg_replace('/[^A-Za-z0-9.:\[\]-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'your-server')) . rtrim(dirname((string) ($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
 
 $client = isset($_GET['c']) ? cb_get_client((int) $_GET['c']) : null;
 if ($client && isset($_GET['get'])) {
@@ -60,7 +63,8 @@ if ($client) {
     unset($_SESSION['newlink']);
     $link = $flash && (int) $flash[0] === $cid ? "$base/portal.php?t=" . $flash[1] : '';
     $expired = $client['expires'] > 0 && $client['expires'] < time();
-    cb_page($client['name'], function () use ($client, $cid, $link, $expired, $msg, $err) { ?>
+    $dl = cb_download_stats($cid);
+    cb_page($client['name'], function () use ($client, $cid, $link, $expired, $msg, $err, $dl) { ?>
         <p class="back"><a href="admin.php">&larr; All clients</a></p>
         <h1><?= h($client['name']) ?></h1>
         <?php if ($msg): ?><p class="notice" role="status"><?= h($msg) ?></p><?php endif; ?>
@@ -73,9 +77,10 @@ if ($client) {
 
         <?php foreach (['in' => 'Sent to you by ' . $client['name'], 'out' => 'Shared with ' . $client['name']] as $dir => $title): $files = cb_files($cid, $dir); ?>
         <h2 class="mt"><?= h($title) ?></h2>
-        <?php if (!$files): ?><p class="muted">Nothing yet.</p><?php else: ?><div class="scroll"><table><tr><th>File</th><th>Size</th><th>Date</th><th></th></tr>
+        <?php if (!$files): ?><p class="muted">Nothing yet.</p><?php else: ?><div class="scroll"><table><tr><th>File</th><th>Size</th><th>Date</th><?php if ($dir === 'out'): ?><th>Downloaded by them</th><?php endif; ?><th></th></tr>
             <?php foreach ($files as $f): ?><tr>
                 <td><a href="admin.php?c=<?= $cid ?>&amp;get=<?= (int) $f['id'] ?>"><?= h($f['name']) ?></a></td><td><?= h(cb_bytes((int) $f['size'])) ?></td><td><?= h(gmdate('j M Y', (int) $f['at'])) ?></td>
+                <?php if ($dir === 'out'): $d = $dl[(int) $f['id']] ?? null; ?><td><?= $d ? $d[0] . '&times; &middot; last ' . h(gmdate('j M Y, H:i', $d[1])) . ' UTC' : 'not yet' ?></td><?php endif; ?>
                 <td><details class="del"><summary>Delete</summary><form method="post"><?= cb_csrf_field() ?><input type="hidden" name="c" value="<?= $cid ?>"><input type="hidden" name="file" value="<?= (int) $f['id'] ?>"><button class="btn small danger" name="do" value="delete_file">Yes, delete</button></form></details></td>
             </tr><?php endforeach; ?></table></div><?php endif; ?>
         <?php endforeach; ?>
@@ -119,6 +124,8 @@ cb_page('Clients', function () use ($clients, $msg, $err) { ?>
         <h2>Settings</h2>
         <label class="field"><span class="label">Email me when a client sends files</span><input class="input" name="emails" value="<?= h(cb_setting('alert_emails')) ?>" placeholder="you@example.com"></label>
         <label class="field mt"><span class="label">Name shown to clients</span><input class="input" name="brand" value="<?= h(cb_setting('brand', 'Clientbox')) ?>" maxlength="40"></label>
+        <label class="field mt"><span class="label">Delete a client's files this many days after their link ends (0 = never)</span><input class="input" name="purge_days" inputmode="numeric" value="<?= (int) cb_setting('purge_days', '0') ?>"></label>
+        <p class="help">Off by default. When on, files are deleted for good once a client's link has been over for that long. Making a new link for a client starts the time again. Who downloaded what is remembered for 180 days.</p>
         <button class="btn small mt" name="do" value="settings">Save</button>
     </form>
 <?php }, ['nav' => $nav, 'home' => 'admin.php']);
